@@ -1,0 +1,11 @@
+Flask>=3.0
+celery>=5.4
+redis>=5.0
+Jinja2>=3.1
+scikit-learn>=1.5
+pandas>=2.2
+numpy>=1.26
+aif360>=0.6.0
+fairlearn>=0.12
+dill>=0.3.8
+gunicorn>=22.0

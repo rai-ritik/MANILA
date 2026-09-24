@@ -1,0 +1,8 @@
+{
+  "best_config": {
+    "model": "LogisticRegression",
+    "fairness_method": "none"
+  },
+  "best_cv_accuracy": 0.75,
+  "num_combinations_evaluated": 1
+}

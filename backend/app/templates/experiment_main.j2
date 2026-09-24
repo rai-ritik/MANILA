@@ -1,0 +1,146 @@
+import argparse
+import os
+import json
+import pandas as pd
+import numpy as np
+from sklearn.model_selection import cross_val_score, StratifiedKFold
+from sklearn.preprocessing import StandardScaler, MinMaxScaler
+from sklearn.linear_model import LogisticRegression
+from sklearn.ensemble import RandomForestClassifier
+from sklearn.metrics import accuracy_score, balanced_accuracy_score
+import dill
+
+# Placeholder imports for fairness libs; extend as needed
+# from aif360.datasets import BinaryLabelDataset
+# from aif360.metrics import BinaryLabelDatasetMetric
+# from fairlearn.metrics import MetricFrame, selection_rate, demographic_parity_difference
+
+def load_dataset(path: str, label: str, positive_value, sensitive_features: list):
+    df = pd.read_csv(path)
+    y = (df[label] == positive_value).astype(int)
+    X = df.drop(columns=[label])
+    sens = {f: df[f].values for f in sensitive_features} if sensitive_features else None
+    return X.values, y.values, sens, df.columns.drop([label]).tolist()
+
+
+def get_scaler(name: str):
+    if name == "minmax":
+        return MinMaxScaler()
+    return StandardScaler()
+
+
+def get_model(name: str):
+    if name == "LogisticRegression":
+        return LogisticRegression(max_iter=1000)
+    elif name == "RandomForest":
+        return RandomForestClassifier(n_estimators=100, random_state=42)
+    else:
+        raise ValueError(f"Unknown model: {name}")
+
+
+def apply_fairness_method(X, y, sens, method: str):
+    # Stub: implement real fairness methods here
+    # For now, just return original data
+    return X, y
+
+
+def compute_metrics(y_true, y_pred, sens=None, metric_names=None):
+    metrics = {}
+    if "accuracy" in metric_names:
+        metrics["accuracy"] = accuracy_score(y_true, y_pred)
+    if "balanced_accuracy" in metric_names:
+        metrics["balanced_accuracy"] = balanced_accuracy_score(y_true, y_pred)
+    # Add fairness metrics here using aif360/fairlearn
+    return metrics
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--dataset", required=True)
+    parser.add_argument("--output-dir", required=True)
+    parser.add_argument("--progress-file", required=True)
+    args = parser.parse_args()
+
+    # Hard-coded experiment config for demo; wire from Jinja context if desired
+    label = "{{ label }}"
+    positive_value = {{ positive_value | tojson }}
+    sensitive_features = {{ sensitive_features | tojson }}
+    scaler_name = "{{ scaler }}"
+    model_names = {{ models | tojson }}
+    fairness_methods = {{ fairness_methods | tojson }}
+    metric_names = {{ metrics | tojson }}
+    cv_folds = {{ cv_folds }}
+    tradeoff_strategy = "{{ tradeoff_strategy }}"
+
+    X, y, sens, feature_names = load_dataset(
+        args.dataset, label, positive_value, sensitive_features
+    )
+
+    scaler = get_scaler(scaler_name)
+    X_scaled = scaler.fit_transform(X)
+
+    results = []
+    best_score = -1
+    best_cfg = None
+    best_model_obj = None
+
+    total_combos = len(model_names) * max(len(fairness_methods), 1)
+    combo_idx = 0
+
+    for model_name in model_names:
+        for fm in (fairness_methods or [None]):
+            combo_idx += 1
+            progress = int(100 * combo_idx / total_combos)
+
+            # Write progress
+            with open(args.progress_file, "w") as pf:
+                pf.write(json.dumps({"progress": progress}) + "\n")
+
+            X_fm, y_fm = apply_fairness_method(X_scaled, y, sens, fm or "none")
+
+            model = get_model(model_name)
+            cv = StratifiedKFold(n_splits=cv_folds, shuffle=True, random_state=42)
+            scores = cross_val_score(model, X_fm, y_fm, cv=cv, scoring="accuracy")
+
+            mean_acc = float(scores.mean())
+            std_acc = float(scores.std())
+
+            # Train final model on full data
+            model.fit(X_fm, y_fm)
+            y_pred = model.predict(X_fm)
+            metrics = compute_metrics(y_fm, y_pred, sens, metric_names)
+            metrics["model"] = model_name
+            metrics["fairness_method"] = fm or "none"
+            metrics["cv_accuracy_mean"] = mean_acc
+            metrics["cv_accuracy_std"] = std_acc
+
+            results.append(metrics)
+
+            # Simple trade-off: use mean accuracy as score
+            if mean_acc > best_score:
+                best_score = mean_acc
+                best_cfg = {"model": model_name, "fairness_method": fm or "none"}
+                best_model_obj = model
+
+    # Save metrics CSV
+    df_res = pd.DataFrame(results)
+    metrics_path = os.path.join(args.output_dir, "metrics.csv")
+    df_res.to_csv(metrics_path, index=False)
+
+    # Save best model
+    best_model_path = os.path.join(args.output_dir, "best_model.dill")
+    with open(best_model_path, "wb") as f:
+        dill.dump(best_model_obj, f)
+
+    # Save summary
+    summary = {
+        "best_config": best_cfg,
+        "best_cv_accuracy": best_score,
+        "num_combinations_evaluated": len(results),
+    }
+    with open(os.path.join(args.output_dir, "summary.json"), "w") as f:
+        json.dump(summary, f, indent=2)
+
+
+if __name__ == "__main__":
+    main()

@@ -1,0 +1,59 @@
+version: "3.9"
+
+services:
+  rabbitmq:
+    image: rabbitmq:3-management
+    ports:
+      - "5672:5672"
+      - "15672:15672"
+    environment:
+      RABBITMQ_DEFAULT_USER: guest
+      RABBITMQ_DEFAULT_PASS: guest
+
+  redis:
+    image: redis:7
+    ports:
+      - "6379:6379"
+
+  flask-app:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    ports:
+      - "5001:5000"
+    environment:
+      CELERY_BROKER_URL: amqp://guest:guest@rabbitmq:5672//
+      RESULT_BACKEND: redis://redis:6379/0
+    volumes:
+      - ./backend/data:/app/data
+      - ./backend/results:/app/results
+    depends_on:
+      - rabbitmq
+      - redis
+    command: python run.py
+
+  celery-worker:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    environment:
+      CELERY_BROKER_URL: amqp://guest:guest@rabbitmq:5672//
+      RESULT_BACKEND: redis://redis:6379/0
+    volumes:
+      - ./backend/data:/app/data
+      - ./backend/results:/app/results
+    depends_on:
+      - rabbitmq
+      - redis
+    command: celery -A app.tasks worker --loglevel=info
+
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+    ports:
+      - "5173:5173"
+    environment:
+      VITE_API_BASE_URL: http://localhost:5000
+    depends_on:
+      - flask-app

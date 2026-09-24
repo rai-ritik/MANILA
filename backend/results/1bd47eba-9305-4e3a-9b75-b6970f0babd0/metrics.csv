@@ -1,0 +1,2 @@
+model,fairness_method,accuracy
+LogisticRegression,none,0.75
